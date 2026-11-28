@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "incremental": false,
+    "module": "commonjs",
+    "outDir": "dist-test",
+    "sourceMap": false
+  },
+  "include": ["src/types.ts", "src/pow.ts", "src/helpers.ts", "src/client.ts", "src/output.ts"]
+}

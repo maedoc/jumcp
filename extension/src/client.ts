@@ -5,13 +5,16 @@ export interface HubClientOptions {
   onLog: (kind: string, text: string) => void;
   onJob: (job: JobFrame) => Promise<JobResult>;
   onCancel: (id: string) => void;
+  onFatalClose?: (code: number, reason: string) => void;
 }
+
+const FATAL_CLOSE_CODES = new Set([4003, 4004]);
 
 /**
  * WebSocket client for the hub's `/run` endpoint.
  *
- * The browser cannot set handshake headers, so the token is sent as the first
- * frame; the Durable Object closes the socket if it does not match the pair.
+ * The browser cannot set handshake headers, so `runnerToken` is sent as the
+ * first frame; the hub closes the socket if it does not match the pair.
  */
 export class HubClient {
   private ws: WebSocket | null = null;
@@ -19,12 +22,39 @@ export class HubClient {
   private timer: number | null = null;
   private disposed = false;
   private cfg: HubSettings;
+  private jobQueue: Promise<void> = Promise.resolve();
+
+  private readonly onVisibility = (): void => {
+    if (
+      typeof document !== 'undefined' &&
+      !document.hidden &&
+      !this.disposed &&
+      !this.connected &&
+      this.timer !== null
+    ) {
+      this.clearTimer();
+      this.connect();
+    }
+  };
+
+  private readonly onOnline = (): void => {
+    if (!this.disposed && !this.connected) {
+      this.clearTimer();
+      this.connect();
+    }
+  };
 
   constructor(
     cfg: HubSettings,
     private readonly opts: HubClientOptions,
   ) {
     this.cfg = cfg;
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.onOnline);
+    }
   }
 
   configure(cfg: HubSettings): void {
@@ -32,12 +62,12 @@ export class HubClient {
   }
 
   get connected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN;
+    return this.ws !== null && this.ws.readyState === 1;
   }
 
   connect(): void {
-    this.teardown();
-    if (!this.cfg.hubUrl || !this.cfg.pairId || !this.cfg.pairToken) {
+    this.teardown(false);
+    if (!this.cfg.hubUrl || !this.cfg.pairId || !this.cfg.runnerToken) {
       this.opts.onState('offline', 'not paired');
       return;
     }
@@ -57,11 +87,16 @@ export class HubClient {
     this.ws = ws;
 
     ws.onopen = () => {
+      const title =
+        typeof document !== 'undefined'
+          ? document.title.replace(/\s*\u00b7\s*Jupyter(Lite|Lab).*$/, '')
+          : '';
       ws.send(
         JSON.stringify({
           type: 'auth',
-          token: this.cfg.pairToken,
-          label: `${document.title.replace(/\s*\u00b7\s*Jupyter(Lite|Lab).*$/, '') || 'browser tab'}`,
+          token: this.cfg.runnerToken,
+          label: title || 'browser tab',
+          profile: 'jupyter',
         }),
       );
     };
@@ -77,6 +112,13 @@ export class HubClient {
       if (this.disposed) {
         return;
       }
+      if (FATAL_CLOSE_CODES.has(event.code)) {
+        this.disposed = true;
+        this.opts.onState('offline', `rejected (${event.code}: ${event.reason || 'auth failed'})`);
+        this.opts.onLog('error', `connection rejected (${event.code}); re-pair to continue`);
+        this.opts.onFatalClose?.(event.code, event.reason || '');
+        return;
+      }
       this.opts.onState('offline', `disconnected (${event.code})`);
       this.scheduleReconnect();
     };
@@ -87,16 +129,30 @@ export class HubClient {
   }
 
   disconnect(): void {
-    this.teardown();
+    this.teardown(true);
     this.opts.onState('offline', 'disconnected by user');
   }
 
-  private teardown(): void {
-    this.disposed = true;
+  dispose(): void {
+    this.teardown(true);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onOnline);
+    }
+  }
+
+  private clearTimer(): void {
     if (this.timer !== null) {
-      window.clearTimeout(this.timer);
+      globalThis.clearTimeout(this.timer);
       this.timer = null;
     }
+  }
+
+  private teardown(stayDisposed: boolean): void {
+    this.disposed = true;
+    this.clearTimer();
     const ws = this.ws;
     this.ws = null;
     if (ws) {
@@ -110,20 +166,29 @@ export class HubClient {
         // already closed
       }
     }
-    this.disposed = false;
+    this.disposed = stayDisposed;
   }
 
   private scheduleReconnect(): void {
     if (this.disposed || this.timer !== null) {
       return;
     }
-    const delay = this.retry;
+    if (typeof document !== 'undefined' && document.hidden) {
+      // Pause noisy reconnect loops while tab is hidden; visibilitychange wakes immediately.
+      this.timer = globalThis.setTimeout(() => {
+        this.timer = null;
+        this.scheduleReconnect();
+      }, 30_000) as unknown as number;
+      return;
+    }
+    const baseDelay = this.retry;
+    const jitter = Math.round(baseDelay * (0.75 + Math.random() * 0.5));
     this.retry = Math.min(this.retry * 2, 30_000);
-    this.opts.onLog('info', `reconnecting in ${Math.round(delay / 1000)}s`);
-    this.timer = window.setTimeout(() => {
+    this.opts.onLog('info', `reconnecting in ${Math.max(1, Math.round(jitter / 1000))}s`);
+    this.timer = globalThis.setTimeout(() => {
       this.timer = null;
       this.connect();
-    }, delay);
+    }, jitter) as unknown as number;
   }
 
   private async onMessage(event: MessageEvent): Promise<void> {
@@ -150,8 +215,18 @@ export class HubClient {
       return;
     }
 
+    // Serialize job execution so concurrent MCP calls never race on the notebook model.
+    this.jobQueue = this.jobQueue.then(() => this.runJob(frame));
+    await this.jobQueue;
+  }
+
+  private async runJob(frame: JobFrame): Promise<void> {
     const started = performance.now();
-    this.opts.onLog('job', `${frame.kind} (${frame.id.slice(0, 8)})`);
+    const reason =
+      typeof frame.args?._confirmationReason === 'string' && frame.args._confirmationReason
+        ? ` — ${frame.args._confirmationReason}`
+        : '';
+    this.opts.onLog('job', `${frame.kind} (${frame.id.slice(0, 8)})${reason}`);
     try {
       const result = await this.opts.onJob(frame);
       this.send({
@@ -171,7 +246,7 @@ export class HubClient {
         id: frame.id,
         ok: false,
         content: [{ type: 'text', text: message }],
-        error: message,
+        error: { code: 'tool_error', message },
       });
       this.opts.onLog('error', `${frame.kind}: ${message}`);
     }
@@ -179,7 +254,7 @@ export class HubClient {
 
   private send(frame: unknown): void {
     const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
+    if (!ws || ws.readyState !== 1) {
       this.opts.onLog('error', 'result dropped: socket not open');
       return;
     }

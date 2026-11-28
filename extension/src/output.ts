@@ -1,4 +1,4 @@
-import type { Cell, ICodeCellModel } from '@jupyterlab/cells';
+import type { ICellModel, ICodeCellModel } from '@jupyterlab/cells';
 import type { Content } from './types';
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
@@ -20,20 +20,20 @@ export interface CollectedOutputs {
 }
 
 /**
- * Turn a code cell's nbformat outputs into MCP content blocks: text for
+ * Turn a code cell model's nbformat outputs into MCP content blocks: text for
  * stream/results, `image` blocks for PNG/JPEG (downscaled if they exceed the
  * budget), and a readable error block.
  */
 export async function collectOutputs(
-  cell: Cell,
+  cellModel: ICellModel,
   maxImageBytes: number,
   maxText = 12_000,
 ): Promise<CollectedOutputs> {
-  if (cell.model.type !== 'code') {
+  if (cellModel.type !== 'code') {
     return { content: [], text: '', raw: [], images: [], hasError: false };
   }
 
-  const model = cell.model as ICodeCellModel;
+  const model = cellModel as ICodeCellModel;
   const raw = model.outputs.toJSON();
   const textParts: string[] = [];
   const images: Content[] = [];
@@ -65,14 +65,14 @@ export async function collectOutputs(
       const png = typeof data['image/png'] === 'string' ? data['image/png'] : null;
       const jpeg = typeof data['image/jpeg'] === 'string' ? data['image/jpeg'] : null;
       if (png || jpeg) {
-        const mimeType = png ? 'image/png' : 'image/jpeg';
-        const shrunk = await shrinkImage(png ?? jpeg!, maxB64);
+        const origMime = png ? 'image/png' : 'image/jpeg';
+        const shrunk = await shrinkImage((png ?? jpeg)!, origMime, maxB64);
         if (shrunk) {
-          images.push({ type: 'image', data: shrunk, mimeType });
+          images.push({ type: 'image', data: shrunk.data, mimeType: shrunk.mimeType });
           collectedImages.push({
-            data: shrunk,
-            mimeType,
-            bytes: Math.floor((shrunk.length * 3) / 4),
+            data: shrunk.data,
+            mimeType: shrunk.mimeType,
+            bytes: Math.floor((shrunk.data.length * 3) / 4),
           });
         } else {
           textParts.push(`[image omitted: exceeds ${maxImageBytes} bytes]`);
@@ -161,17 +161,28 @@ function truncate(text: string, max: number): string {
   return `${text.slice(0, max)}\n…[truncated ${text.length - max} chars]`;
 }
 
-async function shrinkImage(base64: string, maxB64: number): Promise<string | null> {
-  if (base64.length <= maxB64) {
-    return base64;
+async function shrinkImage(
+  base64: string,
+  mimeType: string,
+  maxB64: number,
+): Promise<{ data: string; mimeType: string } | null> {
+  const cleaned = base64.replace(/\s+/g, '');
+  if (cleaned.length <= maxB64) {
+    return { data: cleaned, mimeType };
   }
   if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') {
     return null;
   }
+  let bitmap: ImageBitmap | null = null;
   try {
-    const blob = await (await fetch(`data:image/png;base64,${base64}`)).blob();
-    const bitmap = await createImageBitmap(blob);
-    let scale = Math.min(1, Math.sqrt(maxB64 / base64.length));
+    const rawStr = atob(cleaned);
+    const bytes = new Uint8Array(rawStr.length);
+    for (let i = 0; i < rawStr.length; i++) {
+      bytes[i] = rawStr.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mimeType });
+    bitmap = await createImageBitmap(blob);
+    let scale = Math.min(1, Math.sqrt(maxB64 / cleaned.length));
     for (let attempt = 0; attempt < 4; attempt++) {
       const width = Math.max(1, Math.round(bitmap.width * scale));
       const height = Math.max(1, Math.round(bitmap.height * scale));
@@ -184,13 +195,15 @@ async function shrinkImage(base64: string, maxB64: number): Promise<string | nul
       const out = await canvas.convertToBlob({ type: 'image/png' });
       const data = await blobToBase64(out);
       if (data.length <= maxB64) {
-        return data;
+        return { data, mimeType: 'image/png' };
       }
       scale *= 0.7;
     }
     return null;
   } catch {
     return null;
+  } finally {
+    bitmap?.close();
   }
 }
 

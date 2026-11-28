@@ -1,17 +1,28 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.5.0", "jupyterlab>=4.0.0,<5", "hatch-nodejs-version>=0.3.2"]
 build-backend = "hatchling.build"
 
 [project]
-name = "@tvbl/jupyterlite-mcp-hub"
+name = "jupy-chat"
 version = "0.1.0"
-description = "Connect a JupyterLite notebook to an MCP hub (browser runner side)"
+description = "Connect a JupyterLab or JupyterLite notebook to jupy.chat (browser runner side)"
+readme = "README.md"
+license = { text = "BSD-3-Clause" }
 requires-python = ">=3.9"
 dependencies = ["jupyterlab>=4"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src"]
+packages = ["jupy_chat"]
 
-[tool.jupyterlab]
-extension-dir = "../extensions/@tvbl/jupyterlite-mcp-hub"
-schema-dir = "schema"
+[tool.hatch.build.targets.wheel.shared-data]
+"jupy_chat/labextension" = "share/jupyter/labextensions/jupy-chat"
+
+[tool.hatch.build.hooks.jupyter-builder]
+dependencies = ["hatch-jupyter-builder>=0.5"]
+build-function = "hatch_jupyter_builder.npm_builder"
+ensured-targets = ["jupy_chat/labextension/package.json"]
+skip-if-exists = ["jupy_chat/labextension/package.json"]
+
+[tool.hatch.build.hooks.jupyter-builder.build-kwargs]
+build_cmd = "build"
+npm = ["jlpm"]

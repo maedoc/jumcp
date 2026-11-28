@@ -1,31 +1,56 @@
 {
-  "title": "MCP Hub",
-  "description": "Expose this JupyterLite tab to an MCP hub so chat clients (ChatGPT, Claude, Gemini, …) can create and run notebook cells here. Pair once from the MCP Hub panel.",
+  "title": "jupy.chat",
+  "description": "Connect this JupyterLab or JupyterLite tab to a jupy.chat hub so chat clients (ChatGPT, Claude, Gemini, ...) can drive notebooks here.",
   "type": "object",
   "properties": {
     "hubUrl": {
       "title": "Hub URL",
-      "description": "Base URL of the Cloudflare Worker hub.",
+      "description": "Base URL of the jupy.chat hub.",
       "type": "string",
-      "default": "https://tvbl-mcp-hub.marmaduke-woodman.workers.dev"
+      "default": "https://jupy.chat"
     },
     "pairId": {
       "title": "Pair ID",
-      "description": "Set by the Pair button; identifies this tab's Durable Object.",
+      "description": "Set by the Pair button; identifies this tab's session on the hub.",
       "type": "string",
       "default": ""
     },
-    "pairToken": {
-      "title": "Pair token",
-      "description": "Set by the Pair button; authenticates this tab as the runner for the pair.",
+    "runnerToken": {
+      "title": "Runner token",
+      "description": "Set by the Pair button; authenticates this tab on /run and for rotate/revoke.",
+      "type": "string",
+      "default": ""
+    },
+    "mcpToken": {
+      "title": "MCP token",
+      "description": "Set by the Pair button; embedded in the MCP URL given to chat clients.",
       "type": "string",
       "default": ""
     },
     "autoConnect": {
       "title": "Connect on startup",
-      "description": "Reconnect automatically when JupyterLite loads.",
+      "description": "Reconnect automatically when JupyterLab / JupyterLite loads.",
       "type": "boolean",
       "default": true
+    },
+    "executionMode": {
+      "title": "Execution safety mode",
+      "description": "auto-lite (default): run automatically in sandboxed JupyterLite and prompt before code/file mutations in native JupyterLab. confirm: always prompt. auto: never prompt.",
+      "type": "string",
+      "enum": ["auto-lite", "confirm", "auto"],
+      "default": "auto-lite"
+    },
+    "ephemeralTokens": {
+      "title": "Ephemeral session tokens",
+      "description": "Store runner/MCP tokens in browser sessionStorage instead of JupyterLab user-settings on disk.",
+      "type": "boolean",
+      "default": false
+    },
+    "allowInsecureHub": {
+      "title": "Allow insecure http:// hub URLs",
+      "description": "Allow non-HTTPS hubs on non-loopback hosts (not recommended outside trusted LANs).",
+      "type": "boolean",
+      "default": false
     },
     "logLimit": {
       "title": "Activity log entries",
@@ -36,7 +61,7 @@
     },
     "maxImageBytes": {
       "title": "Maximum image size",
-      "description": "PNG output above this size is downscaled before being sent to the chat client.",
+      "description": "PNG/JPEG output above this size is downscaled before being sent to the chat client.",
       "type": "integer",
       "default": 200000,
       "minimum": 10000,

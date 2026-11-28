@@ -1,8 +1,8 @@
 {
-  "name": "@tvbl/jupyterlite-mcp-hub",
+  "name": "jupy-chat",
   "version": "0.1.0",
-  "description": "Connect a JupyterLite notebook to an MCP hub (browser runner side)",
-  "private": true,
+  "description": "Connect a JupyterLab or JupyterLite notebook to jupy.chat (browser runner side)",
+  "license": "BSD-3-Clause",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "style": "style/index.css",
@@ -14,8 +14,9 @@
   "scripts": {
     "build:lib": "tsc",
     "build:labextension": "jupyter labextension build .",
-    "build": "jlpm build:lib && jlpm build:labextension",
-    "clean": "rimraf lib"
+    "build": "yarn build:lib && yarn build:labextension",
+    "test": "tsc -p tsconfig.test.json && node --test tests/*.test.cjs",
+    "clean": "rimraf lib dist-test"
   },
   "dependencies": {
     "@jupyterlab/application": "4.6.5",
@@ -38,7 +39,7 @@
   },
   "jupyterlab": {
     "extension": true,
-    "outputDir": "../extensions/@tvbl/jupyterlite-mcp-hub",
+    "outputDir": "jupy_chat/labextension",
     "schemaDir": "schema"
   }
 }

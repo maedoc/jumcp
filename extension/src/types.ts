@@ -36,13 +36,19 @@ export interface CancelFrame {
   id: string;
 }
 
-export type InboundFrame = JobFrame | CancelFrame | { type: 'hello' };
+export type InboundFrame = JobFrame | CancelFrame | { type: 'hello'; pair?: boolean; pair_id?: string };
+
+export type ExecutionMode = 'auto-lite' | 'confirm' | 'auto';
 
 export interface HubSettings {
   hubUrl: string;
   pairId: string;
-  pairToken: string;
+  runnerToken: string;
+  mcpToken: string;
   autoConnect: boolean;
+  executionMode: ExecutionMode;
+  ephemeralTokens: boolean;
+  allowInsecureHub: boolean;
   logLimit: number;
   maxImageBytes: number;
 }
@@ -51,8 +57,15 @@ export type ConnState = 'offline' | 'connecting' | 'connected';
 
 export interface PairInfo {
   pair_id: string;
-  token: string;
+  runner_token: string;
+  mcp_token: string;
   mcp_url: string;
   mcp_url_bearer?: string;
   runner_ws?: string;
+}
+
+export interface RotateInfo {
+  mcp_token: string;
+  mcp_url: string;
+  mcp_url_bearer?: string;
 }

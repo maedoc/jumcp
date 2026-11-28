@@ -1,6 +1,6 @@
 import type { JupyterFrontEnd } from '@jupyterlab/application';
 import type { ISessionContextDialogs } from '@jupyterlab/apputils';
-import type { Cell, ICodeCellModel } from '@jupyterlab/cells';
+import type { ICodeCellModel } from '@jupyterlab/cells';
 import { PageConfig } from '@jupyterlab/coreutils';
 import type { IDocumentManager } from '@jupyterlab/docmanager';
 import { NotebookActions, NotebookPanel } from '@jupyterlab/notebook';
@@ -8,6 +8,15 @@ import type { INotebookTracker } from '@jupyterlab/notebook';
 import type { Contents } from '@jupyterlab/services';
 import type { ITranslator } from '@jupyterlab/translation';
 
+import {
+  applyLinesEdit,
+  applyReplaceEdits,
+  fmtRange,
+  parseNpyHead,
+  sanitizePathSegment,
+  validateWorkspacePath,
+  type ReplaceEdit,
+} from './helpers';
 import { collectOutputs, sanitizeOutputs, type CollectedImage } from './output';
 import type { Content, JobFrame, JobResult } from './types';
 
@@ -15,6 +24,7 @@ const SOURCE_CLIP = 6_000;
 const OUTPUT_CLIP = 8_000;
 const INLINE_TEXT = 8_000;
 const MAX_ATTACHMENT = 1_000_000;
+const MAX_NPY_STAT_BYTES = 50_000_000;
 
 class ToolError extends Error {
   constructor(
@@ -49,7 +59,7 @@ export class ToolDispatcher {
       if (err instanceof ToolError) {
         return fail(err.code, err.message, err.hint);
       }
-      console.error('mcp-hub: unhandled tool error', err);
+      console.error('jupy.chat: unhandled tool error', err);
       return fail('tool_error', messageOf(err), 'this is a runner bug; check the browser console');
     }
   }
@@ -181,11 +191,7 @@ export class ToolDispatcher {
         const raw = code.outputs.toJSON();
         if (raw.length) {
           outputs = sanitizeOutputs(raw);
-          const widget = panel.content.widgets[i];
-          if (!widget) {
-            continue;
-          }
-          const collected = await collectOutputs(widget, this.maxImageBytes, maxOutputText);
+          const collected = await collectOutputs(cell, this.maxImageBytes, maxOutputText);
           for (const block of collected.content) {
             if (block.type === 'text') {
               if (textBudget <= 0 || block.text === '(no output)') {
@@ -245,7 +251,7 @@ export class ToolDispatcher {
 
   private async notebookCreate(args: Record<string, unknown>): Promise<JobResult> {
     await this.app.serviceManager.kernelspecs.ready;
-    const requested = typeof args.path === 'string' ? args.path : null;
+    const requested = typeof args.path === 'string' && args.path ? this.safePath(args.path, false) : null;
     const spec = this.kernelSpec(typeof args.kernel === 'string' ? args.kernel : undefined);
 
     if (requested && (await this.exists(requested))) {
@@ -325,10 +331,7 @@ export class ToolDispatcher {
   }
 
   private async notebookOpen(args: Record<string, unknown>): Promise<JobResult> {
-    const path = String(args.path ?? '');
-    if (!path) {
-      return fail('invalid_argument', 'missing path', 'pass the notebook path, e.g. "demo.ipynb"');
-    }
+    const path = this.safePath(args.path, false);
     const widget = this.docManager.openOrReveal(path);
     if (!widget) {
       return fail('not_found', `could not open ${path}`, 'call notebook_list to see available paths');
@@ -352,8 +355,6 @@ export class ToolDispatcher {
     const type = args.cell_type === 'markdown' ? 'markdown' : 'code';
     const source = String(args.source ?? '');
 
-    // JupyterLab puts one empty cell in every new notebook. Reuse it instead
-    // of leaving an orphan above the model's first cell.
     if (typeof args.index !== 'number' && model.cells.length === 1) {
       const only = model.cells.get(0);
       const code = only.type === 'code' ? (only as ICodeCellModel) : null;
@@ -454,7 +455,7 @@ export class ToolDispatcher {
       thrown = messageOf(err);
     }
 
-    const collected = await collectOutputs(cell, this.maxImageBytes, INLINE_TEXT);
+    const collected = await collectOutputs(cell.model, this.maxImageBytes, INLINE_TEXT);
     const images = await this.saveImages(panel, cell.model.id, collected.images);
     const stdout =
       collected.text.length > INLINE_TEXT
@@ -661,7 +662,7 @@ export class ToolDispatcher {
   // ── files ───────────────────────────────────────────────────────
 
   private async fileList(args: Record<string, unknown>): Promise<JobResult> {
-    const dir = typeof args.path === 'string' ? args.path : '';
+    const dir = this.safePath(args.path ?? '', true);
     const model = await this.contents.get(dir, { content: true });
     const items = (Array.isArray(model.content) ? model.content : []) as Contents.IModel[];
     const entries = items.map(i => ({
@@ -677,10 +678,7 @@ export class ToolDispatcher {
   }
 
   private async fileRead(args: Record<string, unknown>): Promise<JobResult> {
-    const path = String(args.path ?? '');
-    if (!path) {
-      return fail('invalid_argument', 'missing path', 'pass the file path, e.g. "README.md"');
-    }
+    const path = this.safePath(args.path, false);
     const max = typeof args.max_chars === 'number' ? args.max_chars : 20_000;
     const offset = Math.max(0, Math.floor(Number(args.offset ?? 0)) || 0);
     const requested = String(args.encoding ?? 'auto');
@@ -720,10 +718,7 @@ export class ToolDispatcher {
   }
 
   private async fileWrite(args: Record<string, unknown>): Promise<JobResult> {
-    const path = String(args.path ?? '');
-    if (!path) {
-      return fail('invalid_argument', 'missing path', 'pass the file path, e.g. "notes/todo.md"');
-    }
+    const path = this.safePath(args.path, false);
     const mode = String(args.mode ?? 'overwrite');
     const payload = String(args.content ?? '');
 
@@ -759,9 +754,7 @@ export class ToolDispatcher {
     if (mode === 'append') {
       text = text + payload;
     } else if (mode === 'replace') {
-      const edits = Array.isArray(args.edits)
-        ? (args.edits as Array<Record<string, unknown>>)
-        : [];
+      const edits = Array.isArray(args.edits) ? (args.edits as ReplaceEdit[]) : [];
       if (edits.length === 0) {
         return fail(
           'invalid_argument',
@@ -769,40 +762,20 @@ export class ToolDispatcher {
           'edits: [{"old_text": "...", "new_text": "...", "replace_all": false}]',
         );
       }
-      for (const [i, edit] of edits.entries()) {
-        const oldText = String(edit.old_text ?? '');
-        const newText = String(edit.new_text ?? '');
-        if (!oldText) {
-          return fail('invalid_argument', `edit ${i}: old_text is empty`);
-        }
-        const at = text.indexOf(oldText);
-        if (at < 0) {
-          return fail(
-            'patch_failed',
-            `edit ${i}: old_text not found in ${path}`,
-            'read the file and copy an exact excerpt (whitespace included)',
-          );
-        }
-        text =
-          edit.replace_all === true
-            ? text.split(oldText).join(newText)
-            : text.slice(0, at) + newText + text.slice(at + oldText.length);
+      const res = applyReplaceEdits(text, edits);
+      if ('errorCode' in res) {
+        return fail(res.errorCode, res.message);
       }
+      text = res.text;
       detail.edits = edits.length;
     } else {
-      const lines = text.split('\n');
-      const start = Math.max(1, Math.floor(Number(args.start_line ?? 1)) || 1);
-      const end = Math.max(start - 1, Math.floor(Number(args.end_line ?? start)) || start);
-      if (start > lines.length + 1) {
-        return fail(
-          'invalid_argument',
-          `start_line ${start} is past the end (${lines.length} lines)`,
-        );
+      const res = applyLinesEdit(text, payload, args.start_line, args.end_line);
+      if ('errorCode' in res) {
+        return fail(res.errorCode, res.message);
       }
-      lines.splice(start - 1, Math.max(0, end - start + 1), ...payload.split('\n'));
-      text = lines.join('\n');
-      detail.start_line = start;
-      detail.end_line = end;
+      text = res.text;
+      detail.start_line = res.start;
+      detail.end_line = res.end;
     }
 
     await this.ensureParent(path);
@@ -817,10 +790,7 @@ export class ToolDispatcher {
   }
 
   private async fileStat(args: Record<string, unknown>): Promise<JobResult> {
-    const path = String(args.path ?? '');
-    if (!path) {
-      return fail('invalid_argument', 'missing path', 'pass the file path, e.g. "weights.npy"');
-    }
+    const path = this.safePath(args.path, false);
     const model = await this.contents.get(path, { content: false });
     const info: Record<string, unknown> = {
       path,
@@ -831,7 +801,7 @@ export class ToolDispatcher {
       last_modified: model.last_modified ?? null,
     };
 
-    if (/\.npy$/i.test(path)) {
+    if (/\.npy$/i.test(path) && (model.size ?? 0) <= MAX_NPY_STAT_BYTES) {
       const npy = await this.npyHeader(path);
       if (npy) {
         info.npy = npy;
@@ -858,7 +828,7 @@ export class ToolDispatcher {
         type: 'file',
         format: 'base64',
       });
-      const b64 = typeof model.content === 'string' ? model.content : '';
+      const b64 = typeof model.content === 'string' ? model.content.replace(/\s+/g, '') : '';
       return parseNpyHead(atob(b64.slice(0, 8192)));
     } catch {
       return null;
@@ -866,10 +836,7 @@ export class ToolDispatcher {
   }
 
   private async fileDelete(args: Record<string, unknown>): Promise<JobResult> {
-    const path = String(args.path ?? '');
-    if (!path) {
-      return fail('invalid_argument', 'missing path');
-    }
+    const path = this.safePath(args.path, false);
     const model = await this.contents.get(path, { content: true });
     const children = Array.isArray(model.content) ? (model.content as Contents.IModel[]) : [];
     if (model.type === 'directory' && children.length > 0 && args.recursive !== true) {
@@ -894,11 +861,8 @@ export class ToolDispatcher {
   }
 
   private async fileMove(args: Record<string, unknown>): Promise<JobResult> {
-    const from = String(args.from ?? args.path ?? '');
-    const to = String(args.to ?? args.new_path ?? '');
-    if (!from || !to) {
-      return fail('invalid_argument', 'missing from/to', 'pass {"from": "a.txt", "to": "b.txt"}');
-    }
+    const from = this.safePath(args.from ?? args.path, false);
+    const to = this.safePath(args.to ?? args.new_path, false);
     if (from === to) {
       return ok('source and destination are the same', { from, to });
     }
@@ -915,10 +879,7 @@ export class ToolDispatcher {
   }
 
   private async fileMkdir(args: Record<string, unknown>): Promise<JobResult> {
-    const path = String(args.path ?? '');
-    if (!path) {
-      return fail('invalid_argument', 'missing path');
-    }
+    const path = this.safePath(args.path, false);
     if (await this.exists(path)) {
       return ok(`${path} already exists`, { path, created: false });
     }
@@ -928,6 +889,14 @@ export class ToolDispatcher {
   }
 
   // ── helpers ─────────────────────────────────────────────────────
+
+  private safePath(raw: unknown, allowRoot: boolean): string {
+    try {
+      return validateWorkspacePath(raw, { allowRoot });
+    } catch (err) {
+      throw new ToolError('invalid_argument', messageOf(err));
+    }
+  }
 
   private get contents(): Contents.IManager {
     return this.app.serviceManager.contents;
@@ -952,7 +921,10 @@ export class ToolDispatcher {
     return panel;
   }
 
-  private findCell(panel: NotebookPanel, rawId: unknown): Cell {
+  private findCell(
+    panel: NotebookPanel,
+    rawId: unknown,
+  ): NotebookPanel['content']['widgets'][number] {
     const id = String(rawId ?? '');
     if (!id) {
       throw new ToolError('invalid_argument', 'missing cell_id', 'call notebook_read to list cell ids');
@@ -969,13 +941,9 @@ export class ToolDispatcher {
   }
 
   private async ensureKernel(panel: NotebookPanel, kernelName?: string): Promise<void> {
-    // The xeus/pyodide kernelspecs arrive with the service worker; starting a
-    // session before they are registered fails with a generic error.
     await this.app.serviceManager.kernelspecs.ready;
 
     if (!panel.sessionContext.session) {
-      // `initialize()` resolves with `true` when the user must pick a kernel,
-      // and rejects (rather than returning false) on a real failure.
       const needsSelection = await panel.sessionContext.initialize().catch(() => true);
       if (needsSelection && !panel.sessionContext.session) {
         const preferred = this.pickKernelName(
@@ -985,7 +953,6 @@ export class ToolDispatcher {
           .changeKernel({ name: preferred })
           .catch(() => null);
         if (!kernel && !panel.sessionContext.session) {
-          // a preempted start can leave the second attempt returning null
           await new Promise(resolve => setTimeout(resolve, 1_000));
           if (!panel.sessionContext.session) {
             throw new ToolError(
@@ -1063,8 +1030,11 @@ export class ToolDispatcher {
     name: string,
     text: string,
   ): Promise<string | null> {
-    const stem = (panel.context.path.split('/').pop() ?? 'notebook').replace(/\.ipynb$/, '');
-    const path = `_mcp/${stem}/${cellId}-${name}`;
+    const rawStem = (panel.context.path.split('/').pop() ?? 'notebook').replace(/\.ipynb$/, '');
+    const stem = sanitizePathSegment(rawStem, 'notebook');
+    const safeCellId = sanitizePathSegment(cellId, 'cell');
+    const safeName = sanitizePathSegment(name.replace(/\.[^.]+$/, ''), 'out') + (name.endsWith('.txt') ? '.txt' : '');
+    const path = `_mcp/${stem}/${safeCellId}-${safeName}`;
     try {
       await this.ensureParent(path);
       await this.contents.save(path, {
@@ -1074,7 +1044,7 @@ export class ToolDispatcher {
       });
       return path;
     } catch (err) {
-      console.warn('mcp-hub: could not save output attachment', path, err);
+      console.warn('jupy.chat: could not save output attachment', path, err);
       return null;
     }
   }
@@ -1087,13 +1057,15 @@ export class ToolDispatcher {
     if (!images.length) {
       return [];
     }
-    const stem = (panel.context.path.split('/').pop() ?? 'notebook').replace(/\.ipynb$/, '');
+    const rawStem = (panel.context.path.split('/').pop() ?? 'notebook').replace(/\.ipynb$/, '');
+    const stem = sanitizePathSegment(rawStem, 'notebook');
+    const safeCellId = sanitizePathSegment(cellId, 'cell');
     const dir = `_mcp/${stem}`;
     await this.ensureParent(`${dir}/x`);
     const saved: Array<{ path: string; mimeType: string; bytes: number }> = [];
     for (const [i, image] of images.slice(0, 8).entries()) {
       const ext = image.mimeType === 'image/jpeg' ? 'jpg' : 'png';
-      const path = `${dir}/${cellId}-${i}.${ext}`;
+      const path = `${dir}/${safeCellId}-${i}.${ext}`;
       try {
         await this.contents.save(path, {
           type: 'file',
@@ -1102,7 +1074,7 @@ export class ToolDispatcher {
         });
         saved.push({ path, mimeType: image.mimeType, bytes: image.bytes });
       } catch (err) {
-        console.warn('mcp-hub: could not save figure', path, err);
+        console.warn('jupy.chat: could not save figure', path, err);
       }
     }
     return saved;
@@ -1110,7 +1082,7 @@ export class ToolDispatcher {
 
   private persist(panel: NotebookPanel): void {
     void panel.context.save().catch(err => {
-      console.warn('mcp-hub: save failed', err);
+      console.warn('jupy.chat: save failed', err);
     });
   }
 }
@@ -1134,95 +1106,56 @@ function clip(text: string, max: number): string {
   return `${text.slice(0, max)}\n…[truncated ${text.length - max} chars]`;
 }
 
-function parseNpyHead(head: string): Record<string, unknown> | null {
-  try {
-    if (head.charCodeAt(0) !== 0x93 || head.slice(1, 6) !== 'NUMPY') {
-      return null;
-    }
-    const major = head.charCodeAt(6);
-    let offset = 8;
-    let len = 0;
-    if (major === 1) {
-      len = head.charCodeAt(8) | (head.charCodeAt(9) << 8);
-      offset = 10;
-    } else {
-      len =
-        head.charCodeAt(8) |
-        (head.charCodeAt(9) << 8) |
-        (head.charCodeAt(10) << 16) |
-        (head.charCodeAt(11) << 24);
-      offset = 12;
-    }
-    const header = head.slice(offset, offset + len);
-    const dtype = /'descr':\s*'([^']+)'/.exec(header)?.[1] ?? null;
-    const fortran = /'fortran_order':\s*(True|False)/.exec(header)?.[1] === 'True';
-    const shapeRaw = /'shape':\s*\(([^)]*)\)/.exec(header)?.[1] ?? '';
-    const shape = shapeRaw
-      .split(',')
-      .map(part => part.trim())
-      .filter(Boolean)
-      .map(Number);
-    return { dtype, shape, fortran_order: fortran, header_bytes: len };
-  } catch {
-    return null;
-  }
-}
-
-function fmtRange(range: unknown): string {
-  if (!Array.isArray(range) || range.length !== 2) {
-    return '?';
-  }
-  const [a, b] = range as [number, number];
-  const f = (n: number) => (Math.abs(n) >= 1000 || Math.abs(n) < 0.01 ? n.toExponential(2) : n.toFixed(3));
-  return `${f(a)}..${f(b)}`;
-}
-
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
 const FIGURE_CODE = `
-import json
-try:
-    import numpy as np
-    import matplotlib.pyplot as plt
+def _jupychat_figures():
+    import json
+    try:
+        import numpy as np
+        import matplotlib.pyplot as plt
 
-    figs = []
-    for num in list(plt.get_fignums())[:12]:
-        fig = plt.figure(num)
-        for i, ax in enumerate(list(fig.axes)[:8]):
-            e = {"figure": num, "axes": i, "title": ax.get_title(),
-                 "xlabel": ax.get_xlabel(), "ylabel": ax.get_ylabel()}
-            lines = []
-            for ln in list(ax.lines)[:12]:
-                x = np.asarray(ln.get_xdata(), dtype=float).ravel()
-                y = np.asarray(ln.get_ydata(), dtype=float).ravel()
-                lines.append({
-                    "label": str(ln.get_label()),
-                    "n": int(y.size),
-                    "x": [float(np.nanmin(x)), float(np.nanmax(x))] if x.size else None,
-                    "y": [float(np.nanmin(y)), float(np.nanmax(y))] if y.size else None,
-                })
-            if lines:
-                e["lines"] = lines
-            cols = []
-            for c in list(ax.collections)[:8]:
-                try:
-                    a = np.asarray(c.get_offsets(), dtype=float)
-                    if a.ndim == 2 and a.shape[0]:
-                        cols.append({
-                            "type": type(c).__name__,
-                            "n": int(a.shape[0]),
-                            "x": [float(np.nanmin(a[:, 0])), float(np.nanmax(a[:, 0]))],
-                            "y": [float(np.nanmin(a[:, 1])), float(np.nanmax(a[:, 1]))],
-                        })
-                except Exception:
-                    pass
-            if cols:
-                e["collections"] = cols
-            figs.append(e)
-    print("MCP_FIGURES:" + json.dumps(figs))
-except Exception as exc:
-    print("MCP_FIGURES:[]")
-    print("MCP_FIGURES_ERR:" + repr(exc))
+        figs = []
+        for num in list(plt.get_fignums())[:12]:
+            fig = plt.figure(num)
+            for i, ax in enumerate(list(fig.axes)[:8]):
+                e = {"figure": num, "axes": i, "title": ax.get_title(),
+                     "xlabel": ax.get_xlabel(), "ylabel": ax.get_ylabel()}
+                lines = []
+                for ln in list(ax.lines)[:12]:
+                    x = np.asarray(ln.get_xdata(), dtype=float).ravel()
+                    y = np.asarray(ln.get_ydata(), dtype=float).ravel()
+                    lines.append({
+                        "label": str(ln.get_label()),
+                        "n": int(y.size),
+                        "x": [float(np.nanmin(x)), float(np.nanmax(x))] if x.size else None,
+                        "y": [float(np.nanmin(y)), float(np.nanmax(y))] if y.size else None,
+                    })
+                if lines:
+                    e["lines"] = lines
+                cols = []
+                for c in list(ax.collections)[:8]:
+                    try:
+                        a = np.asarray(c.get_offsets(), dtype=float)
+                        if a.ndim == 2 and a.shape[0]:
+                            cols.append({
+                                "type": type(c).__name__,
+                                "n": int(a.shape[0]),
+                                "x": [float(np.nanmin(a[:, 0])), float(np.nanmax(a[:, 0]))],
+                                "y": [float(np.nanmin(a[:, 1])), float(np.nanmax(a[:, 1]))],
+                            })
+                    except Exception:
+                        pass
+                if cols:
+                    e["collections"] = cols
+                figs.append(e)
+        print("MCP_FIGURES:" + json.dumps(figs))
+    except Exception as exc:
+        print("MCP_FIGURES:[]")
+        print("MCP_FIGURES_ERR:" + repr(exc))
+
+_jupychat_figures()
+del _jupychat_figures
 `;
