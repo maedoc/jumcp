@@ -1,1 +1,16 @@
-/hub-go/hub-go
+/target
+*.db
+*.db-wal
+*.db-shm
+.venv
+.pytest_cache
+tests/e2e/__pycache__
+extension/.venv
+extension/.yarn
+extension/node_modules
+extension/lib
+extension/dist-test
+extension/tsconfig.tsbuildinfo
+extension/jupy_chat/labextension
+extension/jupy_chat.egg-info
+extension/.jupyterlab
