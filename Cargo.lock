@@ -1030,7 +1030,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jupychat-cli"
+name = "jumcp-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1040,8 +1040,8 @@ dependencies = [
  "dirs",
  "futures-util",
  "globset",
- "jupychat-hub",
- "jupychat-wire",
+ "jumcp-hub",
+ "jumcp-wire",
  "libc",
  "rand 0.8.8",
  "regex",
@@ -1057,7 +1057,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jupychat-hub"
+name = "jumcp-hub"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1067,7 +1067,7 @@ dependencies = [
  "dashmap",
  "futures-util",
  "ipnet",
- "jupychat-wire",
+ "jumcp-wire",
  "moka",
  "reqwest",
  "serde",
@@ -1083,7 +1083,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "jupychat-wire"
+name = "jumcp-wire"
 version = "0.1.0"
 dependencies = [
  "hex",

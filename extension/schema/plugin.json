@@ -1,13 +1,13 @@
 {
-  "title": "jupy.chat",
-  "description": "Connect this JupyterLab or JupyterLite tab to a jupy.chat hub so chat clients (ChatGPT, Claude, Gemini, ...) can drive notebooks here.",
+  "title": "jumcp.xyz",
+  "description": "Connect this JupyterLab or JupyterLite tab to a jumcp.xyz hub so chat clients (ChatGPT, Claude, Gemini, ...) can drive notebooks here.",
   "type": "object",
   "properties": {
     "hubUrl": {
       "title": "Hub URL",
-      "description": "Base URL of the jupy.chat hub.",
+      "description": "Base URL of the jumcp.xyz hub.",
       "type": "string",
-      "default": "https://jupy.chat"
+      "default": "https://jumcp.xyz"
     },
     "pairId": {
       "title": "Pair ID",

@@ -1,8 +1,8 @@
 [workspace]
 members = [
-    "crates/jupychat-wire",
-    "crates/jupychat-hub",
-    "crates/jupychat-cli",
+    "crates/jumcp-wire",
+    "crates/jumcp-hub",
+    "crates/jumcp-cli",
 ]
 resolver = "2"
 

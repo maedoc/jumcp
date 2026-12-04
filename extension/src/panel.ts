@@ -29,58 +29,69 @@ export class HubPanel extends Widget {
 
   constructor(private readonly opts: HubPanelOptions) {
     super();
-    this.id = 'jupy-chat';
-    this.title.label = 'jupy.chat';
+    this.id = 'jumcp';
+    this.title.label = 'jumcp.xyz';
     this.title.closable = true;
-    this.addClass('jupy-chat-panel');
+    this.addClass('jumcp-panel');
 
     this._dot = document.createElement('span');
-    this._dot.className = 'jupy-chat-dot jupy-chat-offline';
+    this._dot.className = 'jumcp-dot jumcp-offline';
 
     this._state = document.createElement('span');
-    this._state.className = 'jupy-chat-state';
+    this._state.className = 'jumcp-state';
     this._state.textContent = 'offline';
 
     const status = document.createElement('div');
-    status.className = 'jupy-chat-row jupy-chat-status-row';
+    status.className = 'jumcp-row jumcp-status-row';
     status.append(this._dot, this._state);
 
     this._detail = document.createElement('div');
-    this._detail.className = 'jupy-chat-detail';
+    this._detail.className = 'jumcp-detail';
     this._detail.textContent = 'Not paired yet.';
 
     this._pairButton = document.createElement('button');
-    this._pairButton.className = 'jp-mod-accept jupy-chat-button';
+    this._pairButton.className = 'jp-mod-accept jumcp-button';
     this._pairButton.textContent = 'Pair this tab';
     this._pairButton.onclick = () => this.opts.onPair();
 
     this._disconnectButton = document.createElement('button');
-    this._disconnectButton.className = 'jp-mod-reject jupy-chat-button';
+    this._disconnectButton.className = 'jp-mod-reject jumcp-button';
     this._disconnectButton.textContent = 'Disconnect';
     this._disconnectButton.onclick = () => this.opts.onDisconnect();
 
     this._rotateButton = document.createElement('button');
-    this._rotateButton.className = 'jupy-chat-button';
+    this._rotateButton.className = 'jumcp-button';
     this._rotateButton.textContent = 'Rotate URL';
     this._rotateButton.onclick = () => this.opts.onRotate();
 
     this._unpairButton = document.createElement('button');
-    this._unpairButton.className = 'jupy-chat-button';
+    this._unpairButton.className = 'jumcp-button';
     this._unpairButton.textContent = 'Unpair';
     this._unpairButton.onclick = () => this.opts.onUnpair();
 
     this._copyButton = document.createElement('button');
-    this._copyButton.className = 'jupy-chat-button';
+    this._copyButton.className = 'jumcp-button';
     this._copyButton.textContent = 'Copy';
     this._copyButton.onclick = () => {
-      if (this._mcp.value) {
-        void navigator.clipboard?.writeText(this._mcp.value);
-        this.log('info', 'MCP URL copied');
+      if (!this._mcp.value) {
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(this._mcp.value).then(
+          () => this.log('info', 'MCP URL copied'),
+          () => {
+            this._mcp.select();
+            this.log('error', 'clipboard write blocked; URL selected for manual copy');
+          },
+        );
+      } else {
+        this._mcp.select();
+        this.log('error', 'clipboard unavailable (non-HTTPS?); URL selected for manual copy');
       }
     };
 
     this._revealButton = document.createElement('button');
-    this._revealButton.className = 'jupy-chat-button';
+    this._revealButton.className = 'jumcp-button';
     this._revealButton.textContent = 'Show';
     this._revealButton.onclick = () => {
       this._revealed = !this._revealed;
@@ -89,26 +100,26 @@ export class HubPanel extends Widget {
     };
 
     const buttons = document.createElement('div');
-    buttons.className = 'jupy-chat-row';
+    buttons.className = 'jumcp-row';
     buttons.append(this._pairButton, this._disconnectButton, this._rotateButton, this._unpairButton);
 
     const label = document.createElement('div');
-    label.className = 'jupy-chat-label';
+    label.className = 'jumcp-label';
     label.textContent = 'MCP server URL (secret)';
 
     this._mcp = document.createElement('input');
-    this._mcp.className = 'jupy-chat-mcpurl';
+    this._mcp.className = 'jumcp-mcpurl';
     this._mcp.type = 'password';
     this._mcp.readOnly = true;
     this._mcp.placeholder = 'Pair this tab, then copy URL into ChatGPT / Claude / Gemini';
     this._mcp.onclick = () => this._mcp.select();
 
     const urlRow = document.createElement('div');
-    urlRow.className = 'jupy-chat-row';
+    urlRow.className = 'jumcp-row';
     urlRow.append(this._mcp, this._revealButton, this._copyButton);
 
     const hint = document.createElement('div');
-    hint.className = 'jupy-chat-hint';
+    hint.className = 'jumcp-hint';
     const text1 = document.createTextNode(
       'Add this URL as a custom MCP connector. Keep this tab open: it is the compute. ' +
         'Treat the URL as a password; ',
@@ -122,20 +133,20 @@ export class HubPanel extends Widget {
     hint.append(text1, em, text2, em2, text3);
 
     const logLabel = document.createElement('div');
-    logLabel.className = 'jupy-chat-label';
+    logLabel.className = 'jumcp-label';
     logLabel.textContent = 'Activity';
 
     this._log = document.createElement('div');
-    this._log.className = 'jupy-chat-log';
+    this._log.className = 'jumcp-log';
 
     const node = document.createElement('div');
-    node.className = 'jupy-chat-body';
+    node.className = 'jumcp-body';
     node.append(status, this._detail, buttons, label, urlRow, hint, logLabel, this._log);
     this.node.appendChild(node);
   }
 
   setState(state: ConnState, detail?: string): void {
-    this._dot.className = `jupy-chat-dot jupy-chat-${state}`;
+    this._dot.className = `jumcp-dot jumcp-${state}`;
     this._state.textContent = state;
     if (detail) {
       this._detail.textContent = detail;
@@ -162,7 +173,7 @@ export class HubPanel extends Widget {
 
   log(kind: string, text: string): void {
     const entry = document.createElement('div');
-    entry.className = `jupy-chat-entry jupy-chat-${kind}`;
+    entry.className = `jumcp-entry jumcp-${kind}`;
     const time = new Date().toLocaleTimeString();
     entry.textContent = `${time}  ${text}`;
     this._log.prepend(entry);

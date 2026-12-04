@@ -23,6 +23,7 @@ export class HubClient {
   private disposed = false;
   private cfg: HubSettings;
   private jobQueue: Promise<void> = Promise.resolve();
+  private readonly cancelledIds = new Set<string>();
 
   private readonly onVisibility = (): void => {
     if (
@@ -207,6 +208,13 @@ export class HubClient {
     }
 
     if (frame.type === 'cancel') {
+      this.cancelledIds.add(frame.id);
+      if (this.cancelledIds.size > 256) {
+        const first = this.cancelledIds.values().next().value;
+        if (first) {
+          this.cancelledIds.delete(first);
+        }
+      }
       this.opts.onCancel(frame.id);
       return;
     }
@@ -216,11 +224,16 @@ export class HubClient {
     }
 
     // Serialize job execution so concurrent MCP calls never race on the notebook model.
-    this.jobQueue = this.jobQueue.then(() => this.runJob(frame));
+    const next = () => this.runJob(frame);
+    this.jobQueue = this.jobQueue.then(next, next);
     await this.jobQueue;
   }
 
   private async runJob(frame: JobFrame): Promise<void> {
+    if (this.cancelledIds.delete(frame.id)) {
+      this.opts.onLog('info', `skipped cancelled job ${frame.id.slice(0, 8)}`);
+      return;
+    }
     const started = performance.now();
     const reason =
       typeof frame.args?._confirmationReason === 'string' && frame.args._confirmationReason

@@ -37,8 +37,11 @@ export function validateWorkspacePath(
   if (p.startsWith('/') || p.startsWith('\\')) {
     throw new Error('absolute paths are not allowed');
   }
-  const parts = p.split(/[\\/]+/).filter(Boolean);
-  if (parts.length === 0 && !opts.allowRoot) {
+  const parts = p.split(/[\\/]+/).filter(seg => Boolean(seg) && seg !== '.');
+  if (parts.length === 0) {
+    if (opts.allowRoot) {
+      return '';
+    }
     throw new Error('path must refer to a file or subdirectory inside the workspace');
   }
   for (const part of parts) {

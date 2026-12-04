@@ -15,15 +15,15 @@ import { solveProofOfWork } from './pow';
 import { ToolDispatcher } from './tools';
 import type { ExecutionMode, HubSettings, JobFrame, JobResult, PairInfo, RotateInfo } from './types';
 
-const PLUGIN_ID = 'jupy-chat:plugin';
-const DEFAULT_HUB = 'https://jupy.chat';
-const SESSION_CREDS_KEY = 'jupy-chat:session';
+const PLUGIN_ID = 'jumcp:plugin';
+const DEFAULT_HUB = 'https://jumcp.xyz';
+const SESSION_CREDS_KEY = 'jumcp:session';
 
 const COMMANDS = [
-  'jupy-chat:open',
-  'jupy-chat:pair',
-  'jupy-chat:connect',
-  'jupy-chat:disconnect',
+  'jumcp:open',
+  'jumcp:pair',
+  'jumcp:connect',
+  'jumcp:disconnect',
 ];
 
 const CONFIRM_KINDS = new Set([
@@ -35,12 +35,12 @@ const CONFIRM_KINDS = new Set([
 ]);
 
 /**
- * JupyterLab / JupyterLite runner: registers this tab with the jupy.chat hub,
+ * JupyterLab / JupyterLite runner: registers this tab with the jumcp.xyz hub,
  * then executes notebook/cell/file jobs sent by an MCP client.
  */
 const plugin: JupyterFrontEndPlugin<void> = {
   id: PLUGIN_ID,
-  description: 'Connect this JupyterLab or JupyterLite tab to jupy.chat so chat clients can drive notebooks.',
+  description: 'Connect this JupyterLab or JupyterLite tab to jumcp.xyz so chat clients can drive notebooks.',
   autoStart: true,
   requires: [INotebookTracker, IDocumentManager, ITranslator],
   optional: [ISettingRegistry, ICommandPalette, IStatusBar, ISessionContextDialogs],
@@ -55,7 +55,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
     sessionDialogs: ISessionContextDialogs | null,
   ): Promise<void> => {
     if (!settingRegistry) {
-      console.warn('jupy.chat: settings registry unavailable; plugin disabled');
+      console.warn('jumcp: settings registry unavailable; plugin disabled');
       return;
     }
     const settings = await settingRegistry.load(PLUGIN_ID);
@@ -63,7 +63,7 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     const isLite =
       Boolean(PageConfig.getOption('litePluginSettings')) ||
-      /lite/i.test(PageConfig.getOption('appName') || '');
+      /jupyterlite/i.test(PageConfig.getOption('appName') || '');
 
     const makeDispatcher = (): ToolDispatcher =>
       new ToolDispatcher(app, tracker, docManager, sessionDialogs ?? null, translator, cfg.maxImageBytes);
@@ -72,8 +72,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
     let statusWidget: Widget | null = null;
     if (statusBar) {
       statusWidget = new Widget();
-      statusWidget.node.className = 'jupy-chat-statusbar jupy-chat-offline';
-      statusWidget.node.textContent = 'jupy.chat offline';
+      statusWidget.node.className = 'jumcp-statusbar jumcp-offline';
+      statusWidget.node.textContent = 'jumcp.xyz offline';
       statusBar.registerStatusItem(PLUGIN_ID, { item: statusWidget, align: 'right', rank: 1 });
     }
 
@@ -95,14 +95,14 @@ const plugin: JupyterFrontEndPlugin<void> = {
       onState: (state, detail) => {
         panel.setState(state, detail);
         if (statusWidget) {
-          statusWidget.node.textContent = `jupy.chat ${state}`;
-          statusWidget.node.className = `jupy-chat-statusbar jupy-chat-${state}`;
+          statusWidget.node.textContent = `jumcp.xyz ${state}`;
+          statusWidget.node.className = `jumcp-statusbar jumcp-${state}`;
         }
       },
       onLog: (kind, text) => panel.log(kind, text),
       onJob: async (job: JobFrame): Promise<JobResult> => {
         if (shouldConfirm(cfg.executionMode, isLite, job.kind)) {
-          const allowed = await promptUserConfirmation(job);
+          const allowed = await promptUserConfirmation(job, tracker);
           if (!allowed) {
             return {
               ok: false,
@@ -113,9 +113,20 @@ const plugin: JupyterFrontEndPlugin<void> = {
         }
         return dispatcher.dispatch(job);
       },
-      onCancel: () => undefined,
+      onCancel: () => {
+        const kernel = tracker.currentWidget?.sessionContext.session?.kernel;
+        if (kernel) {
+          void kernel.interrupt().catch(() => undefined);
+          panel.log('info', 'interrupt requested for active kernel');
+        }
+      },
       onFatalClose: () => {
-        panel.setMcpUrl('');
+        void persistCreds('', '', '').then(() => {
+          const next = readSettings(settings);
+          lastKey = keyOf(next);
+          apply(next);
+          panel.setMcpUrl('');
+        });
       },
     });
 
@@ -189,17 +200,8 @@ const plugin: JupyterFrontEndPlugin<void> = {
       panel.setBusy(true);
       try {
         const base = cfg.hubUrl.replace(/\/+$/, '');
-        // Revoke previous pair best-effort if replacing an active pairing.
-        if (cfg.pairId && cfg.runnerToken) {
-          void fetch(`${base}/pair/revoke`, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              authorization: `Bearer ${cfg.runnerToken}`,
-            },
-            body: JSON.stringify({ pair_id: cfg.pairId }),
-          }).catch(() => undefined);
-        }
+        const prevPairId = cfg.pairId;
+        const prevRunnerToken = cfg.runnerToken;
 
         panel.log('info', `pairing with ${base} …`);
 
@@ -236,6 +238,18 @@ const plugin: JupyterFrontEndPlugin<void> = {
         const info = (await res.json()) as PairInfo;
         await persistCreds(info.pair_id, info.runner_token, info.mcp_token);
 
+        // Revoke previous pair best-effort only AFTER the new pairing succeeds.
+        if (prevPairId && prevRunnerToken && prevPairId !== info.pair_id) {
+          void fetch(`${base}/pair/revoke`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${prevRunnerToken}`,
+            },
+            body: JSON.stringify({ pair_id: prevPairId }),
+          }).catch(() => undefined);
+        }
+
         const next = readSettings(settings);
         lastKey = keyOf(next);
         apply(next);
@@ -251,6 +265,13 @@ const plugin: JupyterFrontEndPlugin<void> = {
 
     async function rotateUrl(): Promise<void> {
       if (!cfg.pairId || !cfg.runnerToken) {
+        return;
+      }
+      if (!isAllowedHubUrl(cfg.hubUrl, cfg.allowInsecureHub)) {
+        panel.log(
+          'error',
+          `refusing insecure hub URL ${cfg.hubUrl}; use https:// or enable allowInsecureHub`,
+        );
         return;
       }
       try {
@@ -301,18 +322,18 @@ const plugin: JupyterFrontEndPlugin<void> = {
       panel.log('info', `unpaired ${prevPair || ''}`.trim());
     }
 
-    app.commands.addCommand('jupy-chat:open', {
-      label: 'jupy.chat: Open panel',
+    app.commands.addCommand('jumcp:open', {
+      label: 'jumcp.xyz: Open panel',
       execute: () => {
         app.shell.activateById(panel.id);
       },
     });
-    app.commands.addCommand('jupy-chat:pair', {
-      label: 'jupy.chat: Pair this tab',
+    app.commands.addCommand('jumcp:pair', {
+      label: 'jumcp.xyz: Pair this tab',
       execute: () => pair(),
     });
-    app.commands.addCommand('jupy-chat:connect', {
-      label: 'jupy.chat: Reconnect',
+    app.commands.addCommand('jumcp:connect', {
+      label: 'jumcp.xyz: Reconnect',
       execute: () => {
         if (!isAllowedHubUrl(cfg.hubUrl, cfg.allowInsecureHub)) {
           panel.log('error', `refusing insecure hub URL ${cfg.hubUrl}`);
@@ -321,14 +342,14 @@ const plugin: JupyterFrontEndPlugin<void> = {
         client.connect();
       },
     });
-    app.commands.addCommand('jupy-chat:disconnect', {
-      label: 'jupy.chat: Disconnect',
+    app.commands.addCommand('jumcp:disconnect', {
+      label: 'jumcp.xyz: Disconnect',
       execute: () => client.disconnect(),
     });
 
     if (palette) {
       for (const command of COMMANDS) {
-        palette.addItem({ command, category: 'jupy.chat' });
+        palette.addItem({ command, category: 'jumcp.xyz' });
       }
     }
 
@@ -366,16 +387,49 @@ function shouldConfirm(mode: ExecutionMode, isLite: boolean, kind: string): bool
   return !isLite;
 }
 
-async function promptUserConfirmation(job: JobFrame): Promise<boolean> {
+async function promptUserConfirmation(
+  job: JobFrame,
+  tracker: INotebookTracker,
+): Promise<boolean> {
   const reason =
     typeof job.args?._confirmationReason === 'string' && job.args._confirmationReason
       ? job.args._confirmationReason
       : '';
-  const summary = JSON.stringify(
+
+  let preview = JSON.stringify(
     Object.fromEntries(Object.entries(job.args ?? {}).filter(([k]) => k !== '_confirmationReason')),
     null,
     2,
-  ).slice(0, 600);
+  );
+  if (job.kind === 'cell_run' && typeof job.args?.cell_id === 'string') {
+    const cellId = job.args.cell_id;
+    let foundSource: string | null = null;
+    tracker.forEach(nb => {
+      if (foundSource !== null) {
+        return;
+      }
+      const model = nb.content.model;
+      if (!model) {
+        return;
+      }
+      for (let i = 0; i < model.cells.length; i++) {
+        const c = model.cells.get(i);
+        if (c.id === cellId) {
+          foundSource = c.sharedModel.getSource();
+          break;
+        }
+      }
+    });
+    if (foundSource !== null) {
+      preview = `# cell ${cellId}\n${foundSource}`;
+    }
+  } else if (job.kind === 'notebook_run_all') {
+    const nb = tracker.currentWidget;
+    const count = nb?.content.model?.cells.length ?? 0;
+    const path = typeof job.args?.path === 'string' && job.args.path ? job.args.path : nb?.context.path || '(active notebook)';
+    preview = `Run all ${count} cells in ${path}`;
+  }
+  const summary = preview.slice(0, 1200);
 
   const body = document.createElement('div');
   const p = document.createElement('p');
@@ -383,13 +437,13 @@ async function promptUserConfirmation(job: JobFrame): Promise<boolean> {
     ? `Allow remote MCP call "${job.kind}"? (${reason})`
     : `Allow remote MCP call "${job.kind}"?`;
   const pre = document.createElement('pre');
-  pre.style.maxHeight = '180px';
+  pre.style.maxHeight = '220px';
   pre.style.overflow = 'auto';
   pre.textContent = summary;
   body.append(p, pre);
 
   const res = await showDialog({
-    title: 'jupy.chat — Confirm Execution',
+    title: 'jumcp.xyz — Confirm Execution',
     body: new Widget({ node: body }),
     buttons: [Dialog.cancelButton({ label: 'Deny' }), Dialog.okButton({ label: 'Allow' })],
   });
@@ -415,7 +469,10 @@ function readSettings(settings: ISettingRegistry.ISettings): HubSettings {
   const hubUrl =
     typeof hubUser === 'string' && hubUser
       ? hubUser
-      : PageConfig.getOption('jupyChatUrl') || PageConfig.getOption('mcpHubUrl') || DEFAULT_HUB;
+      : PageConfig.getOption('jumcpUrl') ||
+        PageConfig.getOption('jupyChatUrl') ||
+        PageConfig.getOption('mcpHubUrl') ||
+        DEFAULT_HUB;
 
   const rawMode = str('executionMode', 'auto-lite');
   const executionMode: ExecutionMode =

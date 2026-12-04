@@ -3,25 +3,25 @@ requires = ["hatchling>=1.5.0", "jupyterlab>=4.0.0,<5", "hatch-nodejs-version>=0
 build-backend = "hatchling.build"
 
 [project]
-name = "jupy-chat"
+name = "jumcp"
 version = "0.1.0"
-description = "Connect a JupyterLab or JupyterLite notebook to jupy.chat (browser runner side)"
+description = "Connect a JupyterLab or JupyterLite notebook to jumcp.xyz (browser runner side)"
 readme = "README.md"
 license = { text = "BSD-3-Clause" }
 requires-python = ">=3.9"
 dependencies = ["jupyterlab>=4"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["jupy_chat"]
+packages = ["jumcp"]
 
 [tool.hatch.build.targets.wheel.shared-data]
-"jupy_chat/labextension" = "share/jupyter/labextensions/jupy-chat"
+"jumcp/labextension" = "share/jupyter/labextensions/jumcp"
 
 [tool.hatch.build.hooks.jupyter-builder]
 dependencies = ["hatch-jupyter-builder>=0.5"]
 build-function = "hatch_jupyter_builder.npm_builder"
-ensured-targets = ["jupy_chat/labextension/package.json"]
-skip-if-exists = ["jupy_chat/labextension/package.json"]
+ensured-targets = ["jumcp/labextension/package.json"]
+skip-if-exists = ["jumcp/labextension/package.json"]
 
 [tool.hatch.build.hooks.jupyter-builder.build-kwargs]
 build_cmd = "build"

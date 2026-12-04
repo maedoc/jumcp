@@ -1,17 +1,17 @@
-# `jupychat` — Rust CLI Client & Opt-In Runner
+# `jumcp` — Rust CLI Client & Opt-In Runner
 
-Status: implemented in `crates/jupychat-cli`.
+Status: implemented in `crates/jumcp-cli`.
 
 ## Goals
 
-- Pair with `jupychat-hub` via `/pair/challenge` + `/pair` (PoW + CIDR rate limit), saving split credentials (`runner_token`, `mcp_token`) to `~/.config/jupy-chat/credentials.json` (`0600`).
+- Pair with `jumcp-hub` via `/pair/challenge` + `/pair` (PoW + CIDR rate limit), saving split credentials (`runner_token`, `mcp_token`) to `~/.config/jumcp/credentials.json` (`0600`).
 - Speak stateless MCP JSON-RPC 2.0 (`Authorization: Bearer <mcp_token>`) to `/mcp/{pair}` for `status`, `call`, `rotate`, and `revoke`.
-- Run as a persistent WebSocket runner (`jupychat run`) on `/run?pair=` using `runner_token`, advertising `profile: "cli"` and its dynamic tool list.
+- Run as a persistent WebSocket runner (`jumcp run`) on `/run?pair=` using `runner_token`, advertising `profile: "cli"` and its dynamic tool list.
 
 ## Layout
 
-- `crates/jupychat-wire`: shared wire frames, MCP JSON-RPC types, PoW, and `cli_tools(allow_exec)`.
-- `crates/jupychat-cli`:
+- `crates/jumcp-wire`: shared wire frames, MCP JSON-RPC types, PoW, and `cli_tools(allow_exec)`.
+- `crates/jumcp-cli`:
   - `src/main.rs`: `clap` CLI (`pair`, `status`, `call`, `rotate`, `revoke`, `run`).
   - `src/creds.rs`: `0600` credential store.
   - `src/sandbox.rs`: canonicalizing, symlink-safe workspace containment (`--dir`).
@@ -29,10 +29,10 @@ Status: implemented in `crates/jupychat-cli`.
 ## Commands
 
 ```sh
-jupychat pair --hub https://jupy.chat --label mycli
-jupychat status
-jupychat call file_list '{"path": "."}'
-jupychat rotate
-jupychat revoke
-jupychat run --dir . [--allow-exec] [--pass-env VIRTUAL_ENV] [--exec-timeout 120]
+jumcp pair --hub https://jumcp.xyz --label mycli
+jumcp status
+jumcp call file_list '{"path": "."}'
+jumcp rotate
+jumcp revoke
+jumcp run --dir . [--allow-exec] [--pass-env VIRTUAL_ENV] [--exec-timeout 120]
 ```

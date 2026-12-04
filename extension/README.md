@@ -1,10 +1,10 @@
-# jupy-chat (JupyterLab / JupyterLite extension)
+# jumcp (JupyterLab / JupyterLite extension)
 
-Browser runner extension for **`jupy.chat`**: registers a JupyterLab or JupyterLite tab with a `jupychat-hub` server so chat clients can read, edit, and execute notebooks.
+Browser runner extension for **`jumcp.xyz`**: registers a JupyterLab or JupyterLite tab with a `jumcp-hub` server so chat clients can read, edit, and execute notebooks.
 
 ```text
-ChatGPT / Claude / Gemini ──HTTPS MCP──▶ jupychat-hub ◀──WSS /run── this extension
-                                                                       └─ NotebookActions
+ChatGPT / Claude / Gemini ──HTTPS MCP──▶ jumcp-hub ◀──WSS /run── this extension
+                                                                   └─ NotebookActions
 ```
 
 ## Features
@@ -21,7 +21,7 @@ ChatGPT / Claude / Gemini ──HTTPS MCP──▶ jupychat-hub ◀──WSS /ru
 yarn install
 yarn tsc --noEmit
 yarn test
-yarn build          # tsc + jupyter labextension build -> jupy_chat/labextension
+yarn build          # tsc + jupyter labextension build -> jumcp/labextension
 ```
 
 For native JupyterLab installation:
@@ -32,11 +32,11 @@ pip install .
 
 ## Settings
 
-Settings → **jupy.chat**:
+Settings → **jumcp.xyz**:
 
 | setting | default | description |
 | --- | --- | --- |
-| `hubUrl` | `https://jupy.chat` | Hub base URL (`PageConfig` `jupyChatUrl` / `mcpHubUrl` overrides default) |
+| `hubUrl` | `https://jumcp.xyz` | Hub base URL (`PageConfig` `jumcpUrl` / `jupyChatUrl` / `mcpHubUrl` overrides default) |
 | `pairId` / `runnerToken` / `mcpToken` | `""` | Managed by Pair / Rotate / Unpair |
 | `autoConnect` | `true` | Reconnect automatically on startup |
 | `executionMode` | `auto-lite` | `auto-lite`, `confirm`, or `auto` |

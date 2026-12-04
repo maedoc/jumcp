@@ -11,6 +11,6 @@ extension/node_modules
 extension/lib
 extension/dist-test
 extension/tsconfig.tsbuildinfo
-extension/jupy_chat/labextension
-extension/jupy_chat.egg-info
+extension/jumcp/labextension
+extension/jumcp.egg-info
 extension/.jupyterlab

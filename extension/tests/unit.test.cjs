@@ -16,7 +16,7 @@ const { sanitizeOutputs } = require('../dist-test/output.js');
 const { HubClient } = require('../dist-test/client.js');
 
 test('pure-JS SHA-256 matches Node crypto and solveProofOfWork meets target bits', async () => {
-  const sample = Buffer.from('jupy.chat-pow-test-vector');
+  const sample = Buffer.from('jumcp-pow-test-vector');
   const expected = new Uint8Array(crypto.createHash('sha256').update(sample).digest());
   const actual = sha256Bytes(new Uint8Array(sample));
   assert.deepEqual(actual, expected);
@@ -29,13 +29,13 @@ test('pure-JS SHA-256 matches Node crypto and solveProofOfWork meets target bits
 });
 
 test('isAllowedHubUrl enforces https except loopback or allowInsecure', () => {
-  assert.equal(isAllowedHubUrl('https://jupy.chat', false), true);
+  assert.equal(isAllowedHubUrl('https://jumcp.xyz', false), true);
   assert.equal(isAllowedHubUrl('http://localhost:8787', false), true);
   assert.equal(isAllowedHubUrl('http://127.0.0.1:8787', false), true);
   assert.equal(isAllowedHubUrl('http://[::1]:8787', false), true);
   assert.equal(isAllowedHubUrl('http://evil.example.com', false), false);
   assert.equal(isAllowedHubUrl('http://lan-box.local:8787', true), true);
-  assert.equal(isAllowedHubUrl('ftp://jupy.chat', true), false);
+  assert.equal(isAllowedHubUrl('ftp://jumcp.xyz', true), false);
 });
 
 test('path sanitization and workspace path validation block traversal and root wipe', () => {
@@ -44,8 +44,12 @@ test('path sanitization and workspace path validation block traversal and root w
   assert.equal(sanitizePathSegment('***', 'fallback'), '___');
 
   assert.equal(validateWorkspacePath('notes/todo.md'), 'notes/todo.md');
+  assert.equal(validateWorkspacePath('./notes/./todo.md'), 'notes/todo.md');
   assert.equal(validateWorkspacePath('', { allowRoot: true }), '');
+  assert.equal(validateWorkspacePath('./.', { allowRoot: true }), '');
   assert.throws(() => validateWorkspacePath('.', { allowRoot: false }));
+  assert.throws(() => validateWorkspacePath('./.', { allowRoot: false }));
+  assert.throws(() => validateWorkspacePath('.//', { allowRoot: false }));
   assert.throws(() => validateWorkspacePath('/', { allowRoot: false }));
   assert.throws(() => validateWorkspacePath('../secret.txt', { allowRoot: false }));
   assert.throws(() => validateWorkspacePath('/etc/passwd', { allowRoot: false }));
@@ -120,7 +124,7 @@ test('HubClient authenticates with runnerToken, serializes jobs, formats JobErro
   const activeOrder = [];
   const client = new HubClient(
     {
-      hubUrl: 'https://jupy.chat',
+      hubUrl: 'https://jumcp.xyz',
       pairId: 's1_abc',
       runnerToken: 'runner_tok_0123456789abcdef',
       mcpToken: 'mcp_tok_0123456789abcdef',
@@ -153,7 +157,7 @@ test('HubClient authenticates with runnerToken, serializes jobs, formats JobErro
   client.connect();
   await new Promise(r => setTimeout(r, 10));
 
-  assert.equal(lastSocket.url, 'wss://jupy.chat/run?pair=s1_abc');
+  assert.equal(lastSocket.url, 'wss://jumcp.xyz/run?pair=s1_abc');
   assert.equal(sent[0].type, 'auth');
   assert.equal(sent[0].token, 'runner_tok_0123456789abcdef');
   assert.equal(sent[0].profile, 'jupyter');

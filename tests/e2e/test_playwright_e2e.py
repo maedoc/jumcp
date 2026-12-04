@@ -15,7 +15,7 @@ import httpx
 from playwright.async_api import async_playwright
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-LABEXT_SRC = REPO_ROOT / "extension" / "jupy_chat" / "labextension"
+LABEXT_SRC = REPO_ROOT / "extension" / "jumcp" / "labextension"
 
 
 def free_port() -> int:
@@ -26,10 +26,10 @@ def free_port() -> int:
 
 def find_hub_binary() -> Path:
     for profile in ("release", "debug"):
-        cand = REPO_ROOT / "target" / profile / "jupychat-hub"
+        cand = REPO_ROOT / "target" / profile / "jumcp-hub"
         if cand.exists():
             return cand
-    raise FileNotFoundError("jupychat-hub binary not found; run cargo build first")
+    raise FileNotFoundError("jumcp-hub binary not found; run cargo build first")
 
 
 def find_cached_chromium() -> str | None:
@@ -79,7 +79,7 @@ async def run_e2e() -> None:
     hub_url = f"http://127.0.0.1:{hub_port}"
     jlab_url = f"http://127.0.0.1:{jlab_port}/lab"
 
-    with tempfile.TemporaryDirectory(prefix="jupychat_pw_e2e_") as tmp_str:
+    with tempfile.TemporaryDirectory(prefix="jumcp_pw_e2e_") as tmp_str:
         tmp = Path(tmp_str)
         cfg_dir = tmp / "jupyter_config"
         data_dir = tmp / "jupyter_data"
@@ -90,10 +90,10 @@ async def run_e2e() -> None:
             d.mkdir(parents=True, exist_ok=True)
 
         # Install the built federated extension into the isolated JUPYTER_DATA_DIR
-        shutil.copytree(LABEXT_SRC, data_dir / "labextensions" / "jupy-chat")
+        shutil.copytree(LABEXT_SRC, data_dir / "labextensions" / "jumcp")
         # Point JupyterLab PageConfig at our ephemeral hub port
         (cfg_dir / "labconfig" / "page_config.json").write_text(
-            json.dumps({"jupyChatUrl": hub_url})
+            json.dumps({"jumcpUrl": hub_url})
         )
 
         hub_proc = subprocess.Popen(
@@ -101,7 +101,7 @@ async def run_e2e() -> None:
                 str(hub_bin),
                 "--listen", f"127.0.0.1:{hub_port}",
                 "--public-url", hub_url,
-                "--database-url", f"sqlite://{tmp / 'jupychat.db'}",
+                "--database-url", f"sqlite://{tmp / 'jumcp.db'}",
                 "--pow-bits", "10",
                 "--pair-rate", "30",
                 "--metrics-listen", f"127.0.0.1:{metrics_port}",
@@ -156,23 +156,23 @@ async def run_e2e() -> None:
 
                     await page.goto(jlab_url, wait_until="domcontentloaded")
 
-                    # Wait for the jupy.chat panel to activate
-                    panel = page.locator("#jupy-chat")
+                    # Wait for the jumcp.xyz panel to activate
+                    panel = page.locator("#jumcp")
                     await panel.wait_for(state="visible", timeout=45_000)
 
-                    state_el = panel.locator(".jupy-chat-state")
+                    state_el = panel.locator(".jumcp-state")
                     await state_el.wait_for(state="visible")
                     assert (await state_el.text_content()) == "offline"
 
                     # Pair this tab (triggers /pair/challenge -> pure-JS PoW -> /pair -> WS auth -> hello)
                     await panel.get_by_role("button", name="Pair this tab").click()
                     await page.wait_for_function(
-                        "() => document.querySelector('#jupy-chat .jupy-chat-state')?.textContent === 'connected'",
+                        "() => document.querySelector('#jumcp .jumcp-state')?.textContent === 'connected'",
                         timeout=20_000,
                     )
 
                     # Masked URL toggle check
-                    mcp_input = panel.locator(".jupy-chat-mcpurl")
+                    mcp_input = panel.locator(".jumcp-mcpurl")
                     assert (await mcp_input.get_attribute("type")) == "password"
                     await panel.get_by_role("button", name="Show").click()
                     assert (await mcp_input.get_attribute("type")) == "text"
@@ -183,7 +183,7 @@ async def run_e2e() -> None:
 
                     # MCP initialize, tools/list, and site_info
                     init = await mcp_rpc(http, mcp_url, "initialize", {}, req_id=1)
-                    assert init["result"]["serverInfo"]["name"] == "jupy.chat"
+                    assert init["result"]["serverInfo"]["name"] == "jumcp"
 
                     tlist = await mcp_rpc(http, mcp_url, "tools/list", {}, req_id=2)
                     tool_names = [t["name"] for t in tlist["result"]["tools"]]
@@ -326,7 +326,7 @@ async def run_e2e() -> None:
                     await page.reload(wait_until="domcontentloaded")
                     await panel.wait_for(state="visible", timeout=45_000)
                     await page.wait_for_function(
-                        "() => document.querySelector('#jupy-chat .jupy-chat-state')?.textContent === 'connected'",
+                        "() => document.querySelector('#jumcp .jumcp-state')?.textContent === 'connected'",
                         timeout=20_000,
                     )
                     reloaded_url = await mcp_input.input_value()
@@ -335,7 +335,7 @@ async def run_e2e() -> None:
                     # Rotate URL: old mcp_url -> 401, new mcp_url -> 200
                     await panel.get_by_role("button", name="Rotate URL").click()
                     await page.wait_for_function(
-                        "(oldUrl) => { const el = document.querySelector('#jupy-chat .jupy-chat-mcpurl'); return el && el.value && el.value !== oldUrl; }",
+                        "(oldUrl) => { const el = document.querySelector('#jumcp .jumcp-mcpurl'); return el && el.value && el.value !== oldUrl; }",
                         arg=mcp_url,
                         timeout=15_000,
                     )
@@ -350,7 +350,7 @@ async def run_e2e() -> None:
                     # Unpair (Revoke): closes WS, empties URL, rotated_url -> 401
                     await panel.get_by_role("button", name="Unpair").click()
                     await page.wait_for_function(
-                        "() => document.querySelector('#jupy-chat .jupy-chat-state')?.textContent === 'offline' && document.querySelector('#jupy-chat .jupy-chat-mcpurl')?.value === ''",
+                        "() => document.querySelector('#jumcp .jumcp-state')?.textContent === 'offline' && document.querySelector('#jumcp .jumcp-mcpurl')?.value === ''",
                         timeout=15_000,
                     )
                     revoked_check = await http.post(rotated_url, json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
@@ -358,17 +358,17 @@ async def run_e2e() -> None:
 
                     # Metrics verification
                     metrics_txt = (await http.get(f"http://127.0.0.1:{metrics_port}/metrics")).text
-                    assert "jupychat_pairs_created_total 1" in metrics_txt
-                    assert "jupychat_pairs_rotated_total 1" in metrics_txt
-                    assert "jupychat_pairs_revoked_total 1" in metrics_txt
+                    assert "jumcp_pairs_created_total 1" in metrics_txt
+                    assert "jumcp_pairs_rotated_total 1" in metrics_txt
+                    assert "jumcp_pairs_revoked_total 1" in metrics_txt
 
                     assert not console_errors, f"browser pageerrors observed: {console_errors}"
                     await browser.close()
 
-            # Graceful shutdown check on jupychat-hub
+            # Graceful shutdown check on jumcp-hub
             hub_proc.send_signal(signal.SIGTERM)
             rc = hub_proc.wait(timeout=10)
-            assert rc == 0, f"jupychat-hub exited with {rc}"
+            assert rc == 0, f"jumcp-hub exited with {rc}"
         finally:
             for proc in (jlab_proc, hub_proc):
                 if proc.poll() is None:

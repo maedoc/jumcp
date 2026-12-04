@@ -1,7 +1,7 @@
 {
-  "name": "jupy-chat",
+  "name": "jumcp",
   "version": "0.1.0",
-  "description": "Connect a JupyterLab or JupyterLite notebook to jupy.chat (browser runner side)",
+  "description": "Connect a JupyterLab or JupyterLite notebook to jumcp.xyz (browser runner side)",
   "license": "BSD-3-Clause",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -39,7 +39,7 @@
   },
   "jupyterlab": {
     "extension": true,
-    "outputDir": "jupy_chat/labextension",
+    "outputDir": "jumcp/labextension",
     "schemaDir": "schema"
   }
 }

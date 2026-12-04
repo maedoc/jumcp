@@ -59,7 +59,7 @@ export class ToolDispatcher {
       if (err instanceof ToolError) {
         return fail(err.code, err.message, err.hint);
       }
-      console.error('jupy.chat: unhandled tool error', err);
+      console.error('jumcp: unhandled tool error', err);
       return fail('tool_error', messageOf(err), 'this is a runner bug; check the browser console');
     }
   }
@@ -163,9 +163,12 @@ export class ToolDispatcher {
       );
     }
     const includeOutputs = args.include_outputs !== false;
-    const maxCell = typeof args.max_cell_chars === 'number' ? args.max_cell_chars : SOURCE_CLIP;
-    const maxOutputText = typeof args.max_chars === 'number' ? args.max_chars : OUTPUT_CLIP;
-    const maxImages = typeof args.max_images === 'number' ? args.max_images : 4;
+    const rawMaxCell = typeof args.max_cell_chars === 'number' && Number.isFinite(args.max_cell_chars) ? args.max_cell_chars : SOURCE_CLIP;
+    const maxCell = Math.max(500, Math.min(60_000, Math.floor(rawMaxCell)));
+    const rawMaxOut = typeof args.max_chars === 'number' && Number.isFinite(args.max_chars) ? args.max_chars : OUTPUT_CLIP;
+    const maxOutputText = Math.max(500, Math.min(60_000, Math.floor(rawMaxOut)));
+    const rawMaxImg = typeof args.max_images === 'number' && Number.isFinite(args.max_images) ? args.max_images : 4;
+    const maxImages = Math.max(0, Math.min(8, Math.floor(rawMaxImg)));
     const model = panel.content.model;
     if (!model) {
       return fail('not_found', 'the notebook has no model');
@@ -679,7 +682,8 @@ export class ToolDispatcher {
 
   private async fileRead(args: Record<string, unknown>): Promise<JobResult> {
     const path = this.safePath(args.path, false);
-    const max = typeof args.max_chars === 'number' ? args.max_chars : 20_000;
+    const rawMax = typeof args.max_chars === 'number' && Number.isFinite(args.max_chars) ? args.max_chars : 20_000;
+    const max = Math.max(100, Math.min(200_000, Math.floor(rawMax)));
     const offset = Math.max(0, Math.floor(Number(args.offset ?? 0)) || 0);
     const requested = String(args.encoding ?? 'auto');
     const binaryByExt = /\.(png|jpe?g|gif|webp|pdf|zip|gz|npy|npz|h5|hdf5|so|wasm|nbc|nbi|pkl|parquet|mat)$/i.test(path);
@@ -1044,7 +1048,7 @@ export class ToolDispatcher {
       });
       return path;
     } catch (err) {
-      console.warn('jupy.chat: could not save output attachment', path, err);
+      console.warn('jumcp: could not save output attachment', path, err);
       return null;
     }
   }
@@ -1074,7 +1078,7 @@ export class ToolDispatcher {
         });
         saved.push({ path, mimeType: image.mimeType, bytes: image.bytes });
       } catch (err) {
-        console.warn('jupy.chat: could not save figure', path, err);
+        console.warn('jumcp: could not save figure', path, err);
       }
     }
     return saved;
@@ -1082,7 +1086,7 @@ export class ToolDispatcher {
 
   private persist(panel: NotebookPanel): void {
     void panel.context.save().catch(err => {
-      console.warn('jupy.chat: save failed', err);
+      console.warn('jumcp: save failed', err);
     });
   }
 }
@@ -1111,7 +1115,7 @@ function messageOf(err: unknown): string {
 }
 
 const FIGURE_CODE = `
-def _jupychat_figures():
+def _jumcp_figures():
     import json
     try:
         import numpy as np
@@ -1156,6 +1160,6 @@ def _jupychat_figures():
         print("MCP_FIGURES:[]")
         print("MCP_FIGURES_ERR:" + repr(exc))
 
-_jupychat_figures()
-del _jupychat_figures
+_jumcp_figures()
+del _jumcp_figures
 `;
