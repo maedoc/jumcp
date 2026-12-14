@@ -11,6 +11,26 @@ license = { text = "BSD-3-Clause" }
 requires-python = ">=3.9"
 dependencies = ["jupyterlab>=4"]
 
+[project.urls]
+Homepage = "https://jumcp.xyz"
+Repository = "https://github.com/maedoc/jumcp"
+"Package Index" = "https://maedoc.github.io/jumcp/simple/"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/jumcp",
+    "/src",
+    "/style",
+    "/schema",
+    "/package.json",
+    "/pyproject.toml",
+    "/tsconfig.json",
+    "/yarn.lock",
+    "/.yarnrc.yml",
+    "/README.md",
+]
+artifacts = ["jumcp/labextension"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["jumcp"]
 

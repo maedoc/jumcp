@@ -4,11 +4,13 @@
 *.db-shm
 .venv
 .pytest_cache
+__pycache__/
 tests/e2e/__pycache__
 extension/.venv
 extension/.yarn
 extension/node_modules
 extension/lib
+extension/dist
 extension/dist-test
 extension/tsconfig.tsbuildinfo
 extension/jumcp/labextension

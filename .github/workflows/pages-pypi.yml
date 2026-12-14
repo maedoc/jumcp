@@ -1,0 +1,96 @@
+name: Publish Python Package Index (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "extension/**"
+      - "scripts/build_pages_index.py"
+      - ".github/workflows/pages-pypi.yml"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Build, test, and package jumcp extension
+        working-directory: extension
+        run: |
+          uv run --no-project --with 'jupyterlab>=4.3,<5' jlpm install --immutable
+          uv run --no-project --with 'jupyterlab>=4.3,<5' jlpm tsc --noEmit
+          uv run --no-project --with 'jupyterlab>=4.3,<5' jlpm test
+          uv run --no-project --with 'jupyterlab>=4.3,<5' jlpm build
+          rm -rf dist
+          uv build
+          ls -lh dist/
+
+      - name: Build PEP 503 static index
+        run: |
+          BASE_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+          python3 scripts/build_pages_index.py \
+            --dist extension/dist \
+            --out _site \
+            --base-url "$BASE_URL" \
+            --preserve-from "$BASE_URL/simple/"
+
+      - name: Verify pip install from generated PEP 503 index
+        run: |
+          python3 -m http.server 18080 --bind 127.0.0.1 --directory _site &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          sleep 1
+          uv venv /tmp/verify-venv
+          uv pip install --python /tmp/verify-venv/bin/python \
+            --extra-index-url http://127.0.0.1:18080/simple/ \
+            jumcp
+          /tmp/verify-venv/bin/jupyter labextension list 2>&1 | tee /tmp/ext-list.txt
+          grep -qE "jumcp.*enabled.*OK" /tmp/ext-list.txt
+          /tmp/verify-venv/bin/python -c "import jumcp; assert jumcp._jupyter_labextension_paths()[0]['dest'] == 'jumcp'"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

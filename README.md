@@ -68,7 +68,15 @@ CLI (jumcp run)      ◀────────── WSS /run?pair={pair} ─�
 
 ### 1. Browser Extension (`jumcp` in JupyterLab / JupyterLite)
 
-Install into a Python/JupyterLab environment (or copy `extension/jumcp/labextension` into JupyterLite):
+Install the prebuilt wheel into any Python / JupyterLab 4 environment (no Node.js required) from the GitHub Pages PEP 503 index:
+
+```sh
+pip install --extra-index-url https://maedoc.github.io/jumcp/simple/ jumcp
+# or with uv:
+uv pip install --extra-index-url https://maedoc.github.io/jumcp/simple/ jumcp
+```
+
+Or build from source (or copy `extension/jumcp/labextension` into JupyterLite):
 
 ```sh
 cd extension

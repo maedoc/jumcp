@@ -15,6 +15,14 @@ ChatGPT / Claude / Gemini ──HTTPS MCP──▶ jumcp-hub ◀──WSS /run�
 - **Serialized job execution**: incoming jobs execute sequentially so concurrent MCP calls never race on the notebook model.
 - **Ephemeral token option**: enable `ephemeralTokens` to keep tokens in `sessionStorage` instead of JupyterLab user-settings on disk.
 
+## Install
+
+Install the prebuilt wheel into any JupyterLab 4 environment (no Node.js required):
+
+```sh
+pip install --extra-index-url https://maedoc.github.io/jumcp/simple/ jumcp
+```
+
 ## Build & Test
 
 ```sh
@@ -24,7 +32,7 @@ yarn test
 yarn build          # tsc + jupyter labextension build -> jumcp/labextension
 ```
 
-For native JupyterLab installation:
+For local source installation into native JupyterLab:
 
 ```sh
 pip install .
